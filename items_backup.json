@@ -1,0 +1,15 @@
+{
+    "items": {
+        "1": {
+            "id": 1,
+            "name": "Test Item",
+            "description": "Test Description"
+        },
+        "2": {
+            "id": 2,
+            "name": "Test Item",
+            "description": "Test Description"
+        }
+    },
+    "last_id": 2
+}

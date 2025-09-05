@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -15,14 +15,14 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// Item model
+/* Item model */
 type Item struct {
 	ID          uint   `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
-// DB structure
+/* DB structure */
 type DB struct {
 	items    map[uint]Item
 	lastID   uint
@@ -30,17 +30,12 @@ type DB struct {
 	saveChan chan struct{}
 }
 
-var db *DB
+const dataFile = "db/items_backup.json"
 
-const dataFile = "\\\\ant\\dept-eu\\MRS1\\MRS1-Associates\\TOOLS\\SpecialProject\\items_backup.json"
-
-func init() {
-	db = &DB{
-		items:    make(map[uint]Item),
-		lastID:   0,
-		saveChan: make(chan struct{}, 1),
-	}
-	go db.saveLoop()
+var db = &DB{
+	items:    make(map[uint]Item),
+	lastID:   0,
+	saveChan: make(chan struct{}, 1),
 }
 
 func (db *DB) saveLoop() {
@@ -69,7 +64,7 @@ func (db *DB) saveToFile() error {
 	}
 
 	tempFile := dataFile + ".tmp"
-	if err := ioutil.WriteFile(tempFile, jsonData, 0644); err != nil {
+	if err := os.WriteFile(tempFile, jsonData, 0644); err != nil {
 		return fmt.Errorf("error writing temporary file: %v", err)
 	}
 
@@ -88,7 +83,7 @@ func loadFromFile() error {
 		return nil
 	}
 
-	data, err := ioutil.ReadFile(dataFile)
+	data, err := os.ReadFile(dataFile)
 	if err != nil {
 		return fmt.Errorf("error reading file: %v", err)
 	}
@@ -126,12 +121,20 @@ func main() {
 		log.Printf("Warning: Could not load existing data: %v", err)
 	}
 
+	// Start background save loop
+	go db.saveLoop()
+
 	// Initialize router
 	router := mux.NewRouter()
 
 	// Add middleware
 	router.Use(corsMiddleware)
 	router.Use(loggingMiddleware)
+
+	// Serve index.html at root
+	router.HandleFunc("/", serveIndex).Methods("GET")
+	// Add reload endpoint
+	router.HandleFunc("/reload", reloadHandler)
 
 	// Define routes
 	router.HandleFunc("/api/items", getItems).Methods("GET", "OPTIONS")
@@ -171,7 +174,13 @@ func corsMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		w.Header().Set("Access-Control-Max-Age", "3600")
-		w.Header().Set("Content-Type", "application/json")
+
+		// Only set Content-Type for API routes
+		if r.URL.Path == "/" {
+			// Do not set Content-Type for index.html
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+		}
 
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(http.StatusOK)
@@ -210,7 +219,7 @@ func createItem(w http.ResponseWriter, r *http.Request) {
 	log.Println("Received createItem request")
 
 	var item Item
-	body, err := ioutil.ReadAll(r.Body)
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		log.Printf("Error reading request body: %v", err)
 		http.Error(w, "Error reading request body", http.StatusBadRequest)
@@ -330,4 +339,50 @@ func parseUintParam(param string) uint {
 		return 0
 	}
 	return id
+}
+
+// Add this handler function:
+func serveIndex(w http.ResponseWriter, r *http.Request) {
+	http.ServeFile(w, r, "index.html")
+}
+
+// SSE handler for reload
+func reloadHandler(w http.ResponseWriter, r *http.Request) {
+	// Set headers for SSE
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	// Get flusher
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "SSE not supported", http.StatusInternalServerError)
+		return
+	}
+
+	// Send initial event
+	fmt.Fprintf(w, "event: reload\ndata: connected\n\n")
+	flusher.Flush()
+
+	// Create channel to detect client disconnect
+	notify := r.Context().Done()
+	go func() {
+		<-notify
+		return
+	}()
+
+	// Keep connection alive with periodic pings
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-notify:
+			return
+		case <-ticker.C:
+			fmt.Fprintf(w, "event: ping\ndata: ping\n\n")
+			flusher.Flush()
+		}
+	}
 }

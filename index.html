@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MyGOLangApp</title>
+</head>
+<body>
+    hello working ?
+
+    <script>
+    function connect() {
+        var source = new EventSource('/reload');
+        
+        source.addEventListener('reload', function(e) {
+            console.log('Reload event received');
+            setTimeout(() => window.location.reload(), 20000) ;
+        });
+
+        source.addEventListener('ping', function(e) {
+            console.log('Ping received');
+        });
+
+        source.addEventListener('error', function(e) {
+            console.log('SSE error, reconnecting...', e);
+            source.close();
+            setTimeout(connect, 1000);
+        });
+    }
+
+    if (window.EventSource) {
+        connect();
+    }
+    </script>
+</body>
+</html>
